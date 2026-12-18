@@ -395,7 +395,7 @@ class TestAPI:
                 slim_burn_in=0,
                 keep_mutation_ids_as_alleles=False,
             )
-            is_stacked = [len(m.metadata["derived_states"]) > 1 for m in ts.mutations()]
+            is_stacked = [len(m.metadata["slim_ids"]) > 1 for m in ts.mutations()]
             if any(is_stacked):
                 break
         count_mut_types(ts)
@@ -769,7 +769,7 @@ class TestCLI:
         with pytest.raises(SystemExit, match="only applies to the SLiM engine"):
             capture_output(stdpopsim.cli.stdpopsim_main, cmd)
 
-    @mock.patch("stdpopsim.slim_engine._SLiMEngine.get_version", return_value="5.99")
+    @mock.patch("stdpopsim.slim_engine._SLiMEngine.get_version", return_value="6.99")
     @pytest.mark.usefixtures("tmp_path")
     def test_dry_run(self, _mocked_get_version, tmp_path):
         fname = tmp_path / "sim1.trees"
@@ -1353,7 +1353,7 @@ class TestGenomicElementTypes(PiecewiseConstantSizeMixin):
             for k in sites:
                 s = ts.site(k)
                 for mut in s.mutations:
-                    for slim_idx in mut.metadata["derived_states"]:
+                    for slim_idx in mut.metadata["slim_ids"]:
                         md = mut_metadata[slim_idx]
                         sel_coeff = md["per_trait"][0]["effect_size"]
                         if not mt.is_neutral:
@@ -1920,7 +1920,7 @@ class TestGenomicElementTypes(PiecewiseConstantSizeMixin):
         num_target_muts = 0
         mut_metadata = pyslim.mutation_metadata(ts)
         for mut in ts.mutations():
-            for slim_idx in mut.metadata["derived_states"]:
+            for slim_idx in mut.metadata["slim_ids"]:
                 md = mut_metadata[slim_idx]
                 if mut_id_haslist[md["mutation_type"]]:
                     num_target_muts += 1
@@ -3180,7 +3180,7 @@ class TestSelectionCoeffFromMutation:
                 slim_burn_in=10,
                 seed=753 + idx,
             )
-            is_stacked = [len(m.metadata["derived_states"]) > 1 for m in ts.mutations()]
+            is_stacked = [len(m.metadata["slim_ids"]) > 1 for m in ts.mutations()]
             if any(is_stacked):
                 break
         md = pyslim.mutation_metadata(ts)

@@ -107,7 +107,7 @@ class DFETestMixin:
         mut_metadata = pyslim.mutation_metadata(ts)
         assert ts.metadata["SLiM"]["traits"][0]["name"] == "fitnessT"
         for mut in ts.mutations():
-            for j in mut.metadata["derived_states"]:
+            for j in mut.metadata["slim_ids"]:
                 md = mut_metadata[int(j)]
                 uid = f"{mut.id}_{j}"
                 sel_coeff = md["per_trait"][0]["effect_size"]
@@ -117,9 +117,7 @@ class DFETestMixin:
                     mut_info[uid] = md
 
         num_nonneutral = sum(nonneutral)
-        nonneutral_positions = ts.tables.sites.position[
-            ts.tables.mutations.site[nonneutral]
-        ]
+        nonneutral_positions = ts.sites_position[ts.mutations_site[nonneutral]]
         assert np.all(nonneutral_positions <= ts.sequence_length / 2)
         assert len(mut_info.keys()) > 0  # number of mutations
         assert num_nonneutral > 0  # nonneutral mutations

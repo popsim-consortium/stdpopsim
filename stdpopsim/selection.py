@@ -406,13 +406,13 @@ def selection_coeff_from_mutation(
         mutation_metadata = pyslim.mutation_metadata(ts)
 
     sel_coeffs = []
-    for slim_idx in mutation.metadata["derived_states"]:
+    for slim_idx in mutation.metadata["slim_ids"]:
         sel_coeffs.append(mutation_metadata[slim_idx]["per_trait"][0]["effect_size"])
     selection_coeff = sum(sel_coeffs)
 
     if mutation.parent != tskit.NULL:
         parent = ts.mutation(mutation.parent)
-        for slim_idx in parent.metadata["derived_states"]:
+        for slim_idx in parent.metadata["slim_ids"]:
             selection_coeff -= mutation_metadata[slim_idx]["per_trait"][0][
                 "effect_size"
             ]
