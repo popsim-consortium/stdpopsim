@@ -63,32 +63,6 @@ class TestCollectValidPopulationIntervals:
         assert got[by_name["Bronze"]] == [[0, 140]]
 
 
-# All of the other parts of _standardize_condition are covered by other tests
-def test_standardize_condition():
-    valid_intervals = {
-        0: [[0, 3000]],
-        1: [[0, 3000]],
-        2: [[3000, float("inf")]],
-    }
-
-    condition = traits_model().fitness_functions[0]
-    condition.population_list = [4]
-    with pytest.raises(ValueError, match="Population index out of bounds."):
-        stdpopsim.traits._standardize_condition(condition, valid_intervals)
-
-    condition = traits_model(
-        population_list=[0], time_intervals=[[5, float("inf")]]
-    ).fitness_functions[0]
-    new_conditions = stdpopsim.traits._standardize_condition(condition, valid_intervals)
-    assert new_conditions[0].time_intervals[0] == [5, 3000]
-
-    condition = traits_model(
-        population_list=[0], time_intervals=[[3001, float("inf")]]
-    ).fitness_functions[0]
-    with pytest.raises(ValueError, match="An environment or a fitness"):
-        stdpopsim.traits._standardize_condition(condition, valid_intervals)
-
-
 def test_resolve_population_ids():
     tm = traits_model(population_list=[0, 2, 1, 3])
     species = stdpopsim.get_species("HomSap")
@@ -148,10 +122,6 @@ class TestAlignTraitsModelDemography:
             traits_model(time_intervals=[(0, float("inf"))], population_list=["B"])
         )
         assert tm.fitness_functions[0].time_intervals == [[0, 3000]]
-
-    def test_finite_interval_outside_population(self):
-        with pytest.raises(ValueError, match="does not exist"):
-            self.align(traits_model(time_intervals=[(0, 4000)], population_list=["B"]))
 
     def test_bad_population_name(self):
         with pytest.raises(ValueError, match="not in demographic model"):

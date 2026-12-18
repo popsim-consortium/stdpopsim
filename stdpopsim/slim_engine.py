@@ -65,8 +65,8 @@ logger = logging.getLogger(__name__)
 
 # clamp SLiM version to [SLIM_MIN_VERSION, SLIM_MAX_VERSION)
 # (note that the MAX is assumed to be *not* compatible)
-SLIM_MIN_VERSION = "5.0"
-SLIM_MAX_VERSION = "6.0"
+SLIM_MIN_VERSION = "6.0"
+SLIM_MAX_VERSION = None
 
 
 def _escape_eidos(s):

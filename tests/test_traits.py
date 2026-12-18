@@ -486,10 +486,6 @@ class TestTrait:
                     transform="liability",
                     transform_args=bad_args,
                 )
-        with pytest.raises(ValueError, match="must be positive"):
-            stdpopsim.Trait(
-                id="foo", type="additive", transform="liability", transform_args=[0, -2]
-            )
 
     def test_unknown_transform(self):
         with pytest.raises(ValueError, match="Transform .* unknown"):
