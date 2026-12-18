@@ -8,7 +8,6 @@ import textwrap
 import attr
 import collections.abc
 import numpy as np
-import warnings
 
 
 def _copy_converter(x):
@@ -989,7 +988,7 @@ def _standardize_condition(condition, valid_intervals):
             p_copy.time_intervals = clipped
             new_conditions.append(p_copy)
         elif error_on_empty:
-            warnings.warn(
+            raise ValueError(
                 f"An environment or a fitness function with ID {condition.id} "
                 f"was specified for population {p} with time intervals "
                 f"{intervals} during which that population does not exist."

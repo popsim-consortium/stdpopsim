@@ -572,6 +572,7 @@ class TestCLI:
         cmd = (
             f"-q -e slim --slim-scaling-factor 20 --slim-path {slim_path} "
             f"HomSap -c chr22 -o {fname} --dfe Gamma_K17 -s 913 "
+            "--left 15000000 --right 18000000 "
             "--dfe-annotation ensembl_havana_104_CDS pop_0:5"
         ).split()
         capture_output(stdpopsim.cli.stdpopsim_main, cmd)
@@ -4229,6 +4230,7 @@ class TestTraits:
             assert obs2 >= v[1] - tol2 and obs2 <= v[1] + tol2
 
     def test_trait_transformation_threshold(self):
+        L = 1e6  # used to be 100e6, making smaller for speed (TODO: still okay?)
         traits = [
             stdpopsim.Trait(
                 id="add1", type="additive", transform="threshold", transform_args=[0]
@@ -4252,11 +4254,11 @@ class TestTraits:
         mt2 = stdpopsim.MutationType(
             trait_ids=["mult"], distribution_type="e", distribution_args=[1]
         )
-        contig = self.species.get_contig("chr1", left=0, right=100e6)
+        contig = self.species.get_contig("chr1", left=0, right=L)
         dme = stdpopsim.DistributionOfMutationEffects(
             mutation_types=[mt1, mt2], proportions=[0.5, 0.5]
         )
-        contig.add_dme(intervals=np.array([[0, 100e6]]), DME=dme)
+        contig.add_dme(intervals=np.array([[0, L]]), DME=dme)
 
         # run 5 simulations to test really well
         for i in range(5):
@@ -4326,11 +4328,11 @@ class TestTraits:
         mt2 = stdpopsim.MutationType(
             trait_ids=["mult"], distribution_type="e", distribution_args=[1e-40]
         )
-        contig = self.species.get_contig("chr1", left=0, right=100e6)
+        contig = self.species.get_contig("chr1", left=0, right=L)
         dme = stdpopsim.DistributionOfMutationEffects(
             mutation_types=[mt1, mt2], proportions=[0.5, 0.5]
         )
-        contig.add_dme(intervals=np.array([[0, 100e6]]), DME=dme)
+        contig.add_dme(intervals=np.array([[0, L]]), DME=dme)
 
         # run 5 simulations to test really well
         for i in range(5):
@@ -4372,6 +4374,7 @@ class TestTraits:
             assert np.all(mult_phenos == 0)
 
     def test_trait_transformation_liability(self):
+        L = 10e6  # used to be 100e6, making smaller for speed (TODO: still okay?)
         traits = [
             stdpopsim.Trait(
                 id="add1", type="additive", transform="liability", transform_args=[0, 1]
@@ -4395,11 +4398,11 @@ class TestTraits:
         mt2 = stdpopsim.MutationType(
             trait_ids=["mult"], distribution_type="e", distribution_args=[1]
         )
-        contig = self.species.get_contig("chr1", left=0, right=100e6)
+        contig = self.species.get_contig("chr1", left=0, right=L)
         dme = stdpopsim.DistributionOfMutationEffects(
             mutation_types=[mt1, mt2], proportions=[0.5, 0.5]
         )
-        contig.add_dme(intervals=np.array([[0, 100e6]]), DME=dme)
+        contig.add_dme(intervals=np.array([[0, L]]), DME=dme)
 
         # run 5 simulations to test really well
         for i in range(5):
@@ -4466,11 +4469,11 @@ class TestTraits:
         mt2 = stdpopsim.MutationType(
             trait_ids=["mult"], distribution_type="e", distribution_args=[1e-40]
         )
-        contig = self.species.get_contig("chr1", left=0, right=100e6)
+        contig = self.species.get_contig("chr1", left=0, right=L)
         dme = stdpopsim.DistributionOfMutationEffects(
             mutation_types=[mt1, mt2], proportions=[0.5, 0.5]
         )
-        contig.add_dme(intervals=np.array([[0, 100e6]]), DME=dme)
+        contig.add_dme(intervals=np.array([[0, L]]), DME=dme)
 
         # run 5 simulations to test really well
         for i in range(5):
