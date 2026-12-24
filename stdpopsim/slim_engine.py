@@ -1938,7 +1938,9 @@ class _SLiMEngine(stdpopsim.Engine):
         # Adding neutral mutations to simulation and recapitation periods
         breaks, dfe_labels = contig.dme_breakpoints()  # beware -1 labels
         # In SLiM 6, simplification can remove mutations but leave their IDs
-        # in top-level metadata. Reserve these across all neutral overlays.
+        # in top-level metadata. Reserve these across all neutral overlays,
+        # because pyslim.next_slim_mutation_id does not count them:
+        # https://github.com/tskit-dev/pyslim/issues/465
         max_recorded_id = max(
             (m["mutation_id"] for m in metadata.get("SLiM_mutation_list", [])),
             default=-1,
@@ -1948,14 +1950,7 @@ class _SLiMEngine(stdpopsim.Engine):
             for prop, mt in zip(dfe["proportions"], dfe["mutation_types"]):
                 if mt["is_neutral"]:
                     mut_seed = rng.randrange(1, 2**32)
-                    # Figuring out SLiM mutation id metadata
-
-                    def _get_next_id(ts):
-                        max_id = max_recorded_id
-                        for mut in ts.mutations():
-                            for d in mut.derived_state.split(","):
-                                max_id = max(max_id, int(d))
-                        return max_id + 1
+                    next_id = max(pyslim.next_slim_mutation_id(ts), max_recorded_id + 1)
 
                     def _get_msp_rate_map(breaks, is_this_dfe, rate):
                         rates = np.zeros(shape=is_this_dfe.shape)
@@ -1970,7 +1965,7 @@ class _SLiMEngine(stdpopsim.Engine):
                     # TODO: set stacking policy to "l" when supported
                     model = msprime.SLiMMutationModel(
                         type=mt["slim_mutation_type_id"][0],
-                        next_id=_get_next_id(ts),
+                        next_id=next_id,
                     )
 
                     # Add mutations to recapitated part of trees.
