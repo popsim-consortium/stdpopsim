@@ -22,11 +22,11 @@ jobs:
       OS: ${{ matrix.os }}
       PYTHON: ${{ matrix.python }}
       # Which SLiM to test against; see .github/actions/install-slim.
-      # Leave SLIM_VERSION empty to build SLiM from github, which is needed
-      # while the code depends on unreleased SLiM features. Set it to a
-      # released version, for example "5.2", to install that release from
-      # conda-forge instead. Do that once the next SLiM release is out.
-      SLIM_VERSION: ""
+      # This is a release from conda-forge. It must stay below
+      # SLIM_MAX_VERSION in stdpopsim/slim_engine.py, because the engine
+      # refuses to run newer versions. Leave it empty to build SLiM from
+      # github instead, which can move past that limit without warning.
+      SLIM_VERSION: "5.2"
       # Git branch to build when SLIM_VERSION is empty. Leave empty for
       # SLiM's default branch.
       SLIM_BRANCH: ""
@@ -72,7 +72,9 @@ jobs:
       - name: upload coverage report to codecov
         uses: codecov/codecov-action@v7.0.0
         with:
-          fail_ci_if_error: true
+          # Dependabot runs cannot read repository secrets, so the token below
+          # is empty for them and the upload fails.
+          fail_ci_if_error: ${{ github.actor != 'dependabot[bot]' }}
           env_vars: OS,PYTHON
           # Use upload token to avoid upload failures.
           # https://github.com/codecov/codecov-action/issues/837

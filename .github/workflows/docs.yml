@@ -19,7 +19,7 @@ jobs:
     env:
       # Which SLiM to build the docs with; see .github/actions/install-slim
       # and the matching settings in tests.yml.
-      SLIM_VERSION: ""
+      SLIM_VERSION: "5.2"
       SLIM_BRANCH: ""
       SLIM_CACHE_NUM: 1
     steps:
