@@ -3,6 +3,7 @@ Methods related to traits and effects of mutations on them,
 including environment and fitness (so, this includes DFE machinery).
 """
 
+import copy
 import textwrap
 import attr
 import collections.abc
@@ -13,6 +14,35 @@ def _copy_converter(x):
     if isinstance(x, list):
         x = x.copy()
     return x
+
+
+def _check_nonoverlapping_intervals(intervals):
+    if not isinstance(intervals, list):
+        raise ValueError("Intervals must be a list.")
+    prev_end = -float("inf")
+    if len(intervals) < 1:
+        raise ValueError("Cannot supply an empty list of intervals.")
+    for interval in sorted(intervals):
+        if len(interval) != 2:
+            raise ValueError(
+                "Each interval in time_interval must be of the form "
+                "(start, end), specified backward in time."
+            )
+        if not isinstance(interval[0], (int, float)):
+            raise ValueError("Intervals must be numeric.")
+        if not isinstance(interval[1], (int, float)):
+            raise ValueError("Intervals must be numeric.")
+        if interval[0] < 0:
+            raise ValueError(
+                "Intervals must start at the present or some more ancient time."
+            )
+        if interval[0] > interval[1]:
+            raise ValueError(
+                "Lower end of interval must be strictly less than upper end."
+            )
+        if interval[0] < prev_end:
+            raise ValueError("Intervals must be non-overlapping.")
+        prev_end = interval[1]
 
 
 def _check_trait_ids(trait_ids):
@@ -28,26 +58,58 @@ def _check_trait_ids(trait_ids):
         raise ValueError("Trait IDs must be a nonempty list of unique strings.")
 
 
+def _find_oldest_event(traits_model, demography_debugger):
+    # Returns a tuple containing (time_of_oldest_event, condition_id) where
+    # time_of_oldest_event is the time ago (in generations) of the oldest (finite)
+    # event that occurs either in the demography or in one of the fitness
+    # functions or environments.  condition_id will be the str ID of the
+    # fitness or function triggering the oldest event or will be the empty
+    # string if the oldest event is driven by the demography.
+    oldest_event = max(e.start_time for e in demography_debugger.epochs)
+    oldest_time = oldest_event
+    oldest_id = ""
+    conditions = traits_model.environments + traits_model.fitness_functions
+    for condition in conditions:
+        for interval in condition.time_intervals:
+            for t in interval:
+                if np.isfinite(t) and t > oldest_time:
+                    oldest_time = t
+                    oldest_id = condition.id
+    return (oldest_time, oldest_id)
+
+
 class TraitsModel(object):
-    def __init__(self, traits):
+    def __init__(self, traits=None):
         """
         A list of genetically determined ``traits``,
         linked together by possibly shared effects of ``environments``
         and by ``fitness_functions`` that depend on their values.
 
+        A TraitsModel always includes a multiplicative trait called "fitness". This is
+        automatically included, so this should *not* be included in ``traits``.
+
         On initialization ``environments`` and ``fitness_functions``
         are empty and can be added with :meth:`.add_environment`
         and :meth:`.add_fitness_function`.
-        These must all have unique IDs.
 
-        :ivar traits: List of :class:`Trait` objects, with unique IDs.
+        If multiple environments are added that overlap in time and space, then
+        their effects will combine additively.
+
+        If multiple fitness functions are added that overlap in time and space,
+        then their effects will combine multiplicatively.
+
+        :ivar traits: List of :class:`Trait` objects, with unique IDs, or ``None``.
         :vartype traits: list
         """
-        pids = [p.id for p in traits]
+        # we'll put fitness first, BUT DO NOT RELY ON THIS
+        self.traits = [Trait(id="fitness", type="multiplicative")]
+        if traits is not None:
+            self.traits.extend(traits)
+
+        pids = [p.id for p in self.traits]
         if len(set(pids)) != len(pids):
             raise ValueError("Trait IDs must be unique.")
 
-        self.traits = traits
         self.environments = []
         self.fitness_functions = []
         # We *could* take in Environment and FitnessFunction objects
@@ -62,7 +124,7 @@ class TraitsModel(object):
 
     def add_fitness_function(self, **kwargs):
         """
-        Adds a :class:`.FitnessFunction` to the :class:`TraitsModel`.
+        Adds a :class:`.FitnessFunction` to this :class:`TraitsModel`.
         The arguments are passed directly to :class:`FitnessFunction`;
         see that documentation for more information.
         The IDs of all traits referred to by this fitness function
@@ -97,33 +159,6 @@ class TraitsModel(object):
         self.environments.append(env)
 
 
-#     def check_model_params(self, model, params):
-#         # Check for consistency with a given demographic model.
-#         # TODO: is this where we want to do this?
-#         #
-#         # sort elements by epoch start time
-#         # (which is the backwards-in-time generation time)
-#         # tuples should look like
-#         # (epoch_start, [list of applicable pops], distribution params...)
-#         # check populations and generation times make sense?
-#         # distributions should propagate backwards in time
-#         # so to apply the same distribution everywhere, use the tuple
-#         # (0, "all", ...)
-#         # also check that num_traits matches distribution params
-#         pass
-#
-#     def print(model):
-#         """
-#         Prints how the TraitsModel maps on a demographic model.
-#
-#         Note: this is why environments and fitness functions have IDs:
-#         both need to be uniquely specified so we can show things like
-#         "this environment applies to these populations for this time period".
-#         """
-#         # TODO
-#         pass
-
-
 @attr.s(kw_only=True)
 class Trait:
     """
@@ -134,6 +169,9 @@ class Trait:
     The `transform` is thus analogous to an inverse link function
     from generalized linear models.
 
+    Fitness functions, if present, act on the phenotypes
+    (i.e., post-transformation).
+
     The ``type`` can be either "additive" or "multiplicative",
     and determines whether the per-site genetic effects are added together
     or multiplied to produce the genetic value
@@ -142,6 +180,14 @@ class Trait:
     where :math:`s_i` is the effect at site :math:`i` (including effects
     of dominance); for multiplicative traits, the genetic value
     is the product of :math:`1+s_i`.
+
+    The effects of dominance differ between additive and multiplicative traits:
+    diploids carrying 0, 1, or 2 copies of an allele whose effect is :math:`s`
+    and for which the dominance coefficient is :math:`h`
+    add  :math:`+0`, :math:`+2hs`, or :math:`+2s` to the latent value
+    of an additive trait respectively;
+    multiplicative traits are multiplied by
+    :math:``, :math:`(1+hs/2)`, or :math:`(1+s)`, respectively.
 
     The genetic effects themselves, including dominance, are specified through
     :class:`DistributionOfMutationEffects`,
@@ -152,18 +198,12 @@ class Trait:
 
     "identity": the observed value is equal to the latent value.
 
-    "threshold" (parameters: t): the observed value is equal to 1 if the latent
-        value is less than t, and is equal to 0 otherwise.
+    "threshold" (parameters: ``t``): the observed value is equal to 1 if the latent
+        value is greater than ``t``, and is equal to 0 otherwise.
 
-    "liability" (parameters center, slope): the observed value is equal to 1
-        with probability 1 / (1 + exp((x - center) * slope)) for the latent value x,
-        and is equal to 0 otherwise.
-
-    TODO: Add "exponential" transform to get log-normal traits?
-
-    TODO: Add Poisson (count) traits?
-
-    TODO: Add "logistic" traits?
+    "liability" (parameters ``center``, ``slope``): the observed value is equal to 1
+        with probability ``1 / (1 + exp((x - center) * slope))`` for the latent value
+        ``x`` and is equal to 0 otherwise.
 
     :ivar id: ID of the trait (think of this as the 'name').
     :vartype id: str
@@ -183,12 +223,12 @@ class Trait:
     def __attrs_post_init__(self):
         if not (isinstance(self.id, str) and self.id != ""):
             raise ValueError("id must be a nonempty string")
-        if self.transform_args is None:
-            self.transform_args = []
         if not (
             isinstance(self.type, str) and self.type in ("multiplicative", "additive")
         ):
             raise ValueError(f"Unknown trait type '{self.type}'.")
+        if self.transform_args is None:
+            self.transform_args = []
         if not isinstance(self.transform_args, list):
             raise ValueError("transform_args must be a list")
         if self.transform == "identity":
@@ -204,8 +244,6 @@ class Trait:
                 raise ValueError(
                     "liability transform requires two parameters (center and slope)"
                 )
-            if self.transform_args[1] <= 0:
-                raise ValueError("slope for liability transform must be positive")
         else:
             raise ValueError(f"Transform '{self.transform}' unknown.")
 
@@ -216,34 +254,43 @@ class Environment:
     Represents random "environmental" (i.e., non-genetic) effects on traits.
     These are added to genetic values to produce the latent values
     for a :class:`Trait`.
-    The Environment may be restricted to apply only to a given
+    These effects may be restricted to apply only to a given
     span of time and/or set of populations.
 
-    Each environment has an ``id``; this is for debugging purposes, and so each
-    environment used in the same :class:`.TraitsModel` should have a unique name.
+    Times are specified in the same time units as the demographic model
+    (in particular, in units of time-ago).
 
-    TODO: does this accept all of the distribution types? Right now it shares code
-    with MutationType so it does.
+    Each environment has an ``id``; each environment used in the same
+    :class:`.TraitsModel` must have a unique name.
 
     :ivar id: An ID (i.e., a name) for this environment.
     :vartype id: str
-    :ivar trait_ids: List of trait IDs.
+    :ivar trait_ids: List of trait IDs affected by the environment.
     :vartype trait_ids: list
     :ivar distribution_type: A str abbreviation for the distribution
-        of environmental efffects (see TODO WHERE).
+        of environmental effects.
     :vartype distribution_type: str
     :ivar distribution_args: Arguments to the distribution.
     :vartype distribution_args: list
+    :ivar time_intervals: List of tuples defining nonoverlapping intervals
+        of time over which environment applies, of the form (start, end)
+        in units of time ago.  An "end" of ``float('inf')`` will cause
+        this environment to apply from the beginning of the simulation
+        (including the burn-in).  Defaults to applying for all of time.
+    :vartype time_intervals: list
+    :ivar population_list: List of population IDs specifying the populations this
+        environment applies to. Defaults to applying to all populations. These
+        can be specified either as integers (representing population indices)
+        or strings with the names of populations.
+    :vartype population_list: list
     """
 
     id = attr.ib(type=str)
     trait_ids = attr.ib(type=list, converter=_copy_converter)  # list of trait IDs
     distribution_type = attr.ib(type=str)
     distribution_args = attr.ib(type=list, converter=_copy_converter)
-    # TODO: add later
-    # start_time = attr.ib(default=None)
-    # end_time = attr.ib(default=None)
-    # populations = attr.ib(default=None)
+    time_intervals = attr.ib(default=None, converter=_copy_converter)
+    population_list = attr.ib(default=None, converter=_copy_converter)
 
     def __attrs_post_init__(self):
         if not (isinstance(self.id, str) and self.id != ""):
@@ -252,6 +299,19 @@ class Environment:
         _check_distribution(
             self.distribution_type, self.distribution_args, len(self.trait_ids)
         )
+        if self.population_list is not None:
+            for pid in self.population_list:
+                if not isinstance(pid, (int, str)):
+                    raise ValueError(
+                        "population_list entries must be integers "
+                        "representing population indices, or "
+                        "strings that are population names."
+                    )
+            if len(self.population_list) != len(set(self.population_list)):
+                raise ValueError("population_list contains repeated entries")
+
+        if self.time_intervals is not None:
+            _check_nonoverlapping_intervals(self.time_intervals)
 
 
 @attr.s(kw_only=True)
@@ -262,14 +322,18 @@ class FitnessFunction:
     all fitness functions in the :class:`TraitsModel`.
     Each fitness function operates on a collection of traits
     (the ``trait_ids``), and returns a value that multiplies the fitness.
-    The Fitness Function may be restricted to apply only to a given
-    span of time and/or set of populations.
+
+    May be restricted to apply only to a given
+    span of time and/or set of populations;
+    times are given in the same units as the demographic model
+    (in particular, in units of "time ago").
 
     Options for ``function_type``, and corresponding ``function_args``, are:
 
     "gaussian", arguments (m, s): fitness is given by the Gaussian density
-        with mean m and (co)variance s; so if there is a single trait in ``trait_id``,
-        then this is f(x) = exp((x - m)**2 / s) / sqrt(2*pi*s),
+        with mean :math:`m` and (co)variance :math:`s`;
+        so if there is a single trait in ``trait_id``,
+        then this is :math:`f(x) = exp((x - m)^2 / s) / sqrt(2 pi s)`,
         while if there is more than one trait then it is the multivariate
         Gaussian density.
 
@@ -277,9 +341,8 @@ class FitnessFunction:
         :math:`f(x) = a` if the quantile of :math:`x` among the values in the
         population is less than :math:`q`, and :math:`f(x) = b` otherwise.
 
-
-    Each fitness function has an ``id``; this is for debugging purposes, and so each
-    fitness function used in the same :class:`.TraitsModel` should have a unique name.
+    Each fitness function has an ``id``; each
+    fitness function used in the same :class:`.TraitsModel` must have a unique name.
 
     :ivar id: An ID (i.e., a name) for this fitness function.
     :vartype id: str
@@ -289,17 +352,27 @@ class FitnessFunction:
     :vartype function_type: str
     :ivar function_args: Tuple containing parameters for the fitness function
     :vartype function_args: str
-    """
+    :ivar time_intervals: List of tuples defining the nonoverlapping time intervals
+        to which this fitness function applies, of the form (start, end) in units
+        of "time ago". An "end" of float('inf') will cause this fitness function
+        to apply from the beginning of the simulation (including the burn-in).
+        Defaults to applying for all of time.
+    :vartype time_intervals: list
+    :ivar population_list: List of population ids specifying the populations this
+        fitness function applies to. Defaults to applying to all populations. These
+        can be specified either as integers (representing population indices)
+        or strings with the names of populations.
 
-    # :ivar spacetime: Generations and populations
-    #    for which this fitness function applies
-    # :vartype spacetime: list of tuples (?)
+    :vartype population_list: list
+
+    """
 
     id = attr.ib(type=str)
     trait_ids = attr.ib(type=list, converter=_copy_converter)
     function_type = attr.ib(type=str)
     function_args = attr.ib(type=tuple, converter=_copy_converter)
-    # spacetime = attr.ib(type=list)
+    time_intervals = attr.ib(default=None, converter=_copy_converter)
+    population_list = attr.ib(default=None, converter=_copy_converter)
 
     def __attrs_post_init__(self):
         if not (isinstance(self.id, str) and self.id != ""):
@@ -314,6 +387,20 @@ class FitnessFunction:
             num_traits,
             arrays=(self.function_type == "gaussian"),
         )
+
+        if self.population_list is not None:
+            for pid in self.population_list:
+                if not isinstance(pid, (int, str)):
+                    raise ValueError(
+                        "population_list entries must be integers "
+                        "representing population indices or must be "
+                        "strings with population names."
+                    )
+            if len(self.population_list) != len(set(self.population_list)):
+                raise ValueError("population_list contains repeated entries")
+
+        if self.time_intervals is not None:
+            _check_nonoverlapping_intervals(self.time_intervals)
 
         if self.function_type == "gaussian":
             _check_gaussian_args(self.function_args, num_traits)
@@ -437,6 +524,10 @@ class MutationType(object):
                 )
 
         if self.dominance_coeff_list is not None:
+            if len(self.trait_ids) != 1 or self.trait_ids[0] != "fitness":
+                raise ValueError(
+                    "Cannot specify dominance_coeff_list for non-fitness traits."
+                )
             # disallow the inefficient and annoying length-one case
             if len(self.dominance_coeff_list) < 2:
                 raise ValueError("dominance_coeff_list must have at least 2 elements.")
@@ -473,7 +564,7 @@ class MutationType(object):
             self.distribution_type, self.distribution_args, len(self.trait_ids)
         )
 
-        # rewrite some of these for Eidos
+        # rewrite some of these for Eidos: issue #1819
         # TODO: this should probably happen downstream, in slim_engine.py?
         if self.distribution_type in ("lp", "ln"):
             # lognormal distribution:
@@ -499,6 +590,7 @@ class MutationType(object):
             "n": [0, 1],  # mean and sd
             "w": [0],  # scale
             "s": [],  # script types should just printout arguments
+            "mvn": [],  # TODO: how to do scaling for multivariate traits
         }
         assert self.distribution_type in scaling_factor_index_lookup
         self.Q_scaled_index = scaling_factor_index_lookup[self.distribution_type]
@@ -514,9 +606,6 @@ class MutationType(object):
         and so excludes other situations that also produce only neutral
         mutations (e.g., exponential with mean 0, or affecting some other trait
         with no effect on fitness).
-
-        TODO: make a TraitsModel method that looks at whether a trait affects
-        fitness and so can decide whether additional mutation types are neutral.
         """
         neutral = (
             (len(self.trait_ids) == 1)
@@ -546,17 +635,6 @@ class DistributionOfMutationEffects(object):
     :ivar ~.proportions: A list of the proportions of new mutations that
         fall in to each of the mutation types (must sum to 1).
     :vartype ~.proportions: list
-    :ivar ~.id: The unique identifier for this model. DME IDs should be
-        short and memorable, and conform to the stdpopsim
-        :ref:`naming conventions <sec_development_naming_conventions>`
-        for DME models.
-    :vartype ~.id: str
-    :ivar ~.description: A short description of this model as it would be used in
-        written text, e.g., "Lognormal DME". This should
-        describe the DME itself and not contain author or year information.
-    :vartype ~.description: str
-    :ivar long_description: A concise, but detailed, summary of the DME model.
-    :vartype long_description: str
     """
 
     mutation_types = attr.ib(default=None)
@@ -596,6 +674,11 @@ class DistributionOfMutationEffects(object):
                     "mutation_types must be a list of MutationType objects."
                 )
 
+    @property
+    def is_neutral(self):
+        # TODO: implement me
+        return False
+
 
 @attr.s(kw_only=True)
 class DFE(DistributionOfMutationEffects):
@@ -606,8 +689,8 @@ class DFE(DistributionOfMutationEffects):
     by the Contig to which the DFE is applied (see :meth:`.Contig.add_dme`).
 
     This is a specialization of :class:`.DistributionOfMutationEffects`
-    to distributions that only affect fitness, and have associated publications
-    (and hence citations).
+    to distributions that only affect fitness, and have names, IDs,
+    descriptions, associated publications, and citations.
 
     Instances of this class are constructed by DFE implementors, following the
     :ref:`developer documentation <sec_development_dfe_model>`. To instead
@@ -827,3 +910,327 @@ def _check_distribution(distribution_type, distribution_args, dim):
         _check_gaussian_args(distribution_args, dim)
     else:
         raise ValueError(f"{distribution_type} is not a supported distribution type.")
+
+
+def _resolve_population_ids(traits_model, demographic_model):
+    # Rewrite each condition's population_list, in place, so that
+    # populations are integer indices in the demographic model's
+    # population list.
+    # This is for internal use in the TraitsDebugger only.
+    pop_names = [pop.name for pop in demographic_model.model.populations]
+    for event in traits_model.environments + traits_model.fitness_functions:
+        if event.population_list is None:
+            continue
+        pop_id_list = []
+        for population in event.population_list:
+            if isinstance(population, int):
+                if population >= len(pop_names) or population < 0:
+                    raise ValueError("Population index out of bounds.")
+                pop_id_list.append(population)
+            else:
+                try:
+                    pop_id_list.append(pop_names.index(population))
+                except ValueError:
+                    raise ValueError(
+                        "Population label supplied not in demographic model."
+                    )
+        if len(pop_id_list) != len(set(pop_id_list)):
+            raise ValueError("Repeated population indices.")
+        event.population_list = pop_id_list
+
+
+def _collect_valid_population_intervals(demographic_model, debugger=None):
+    # Return a dict mapping population id to a list of [start, end) time
+    # intervals (in generations, backward in time) during which that
+    # population is active. The oldest interval ends at infinity.
+    # The intervals are disjunct (so no start is equal to another's end).
+    if debugger is None:
+        debugger = demographic_model.model.debug()
+    valid_times = {p.id: [] for p in demographic_model.model.populations}
+    for epoch in debugger.epochs:
+        for pop in epoch.populations:
+            if not pop.active:
+                continue
+            intervals = valid_times[pop.id]
+            if len(intervals) > 0 and intervals[-1][1] == epoch.start_time:
+                intervals[-1][1] = epoch.end_time
+            else:
+                intervals.append([epoch.start_time, epoch.end_time])
+    return valid_times
+
+
+def _standardize_condition(condition, valid_intervals):
+    # Split a condition into one copy per population, with time intervals
+    # clipped to times the population is active as provided in valid_intervals
+    # (produced by _collect_valid_intervals).  A condition without
+    # populations applies to every population that is active during its times.
+    new_conditions = []
+    poplist = condition.population_list
+    if poplist is None:
+        error_on_empty = False
+        poplist = list(valid_intervals.keys())
+    else:
+        error_on_empty = True
+    intervals = condition.time_intervals
+    if intervals is None:
+        intervals = [[0, float("inf")]]
+    for p in poplist:
+        p_interval = valid_intervals[p]
+        clipped = []
+        for a, b in intervals:
+            for c, d in p_interval:
+                lo, hi = max(a, c), min(b, d)
+                if lo < hi:
+                    clipped.append([lo, hi])
+        if len(clipped) > 0:
+            p_copy = copy.deepcopy(condition)
+            p_copy.population_list = [p]
+            p_copy.time_intervals = clipped
+            new_conditions.append(p_copy)
+        elif error_on_empty:
+            raise ValueError(
+                f"An environment or a fitness function with ID {condition.id} "
+                f"was specified for population {p} with time intervals "
+                f"{intervals} during which that population does not exist."
+            )
+    return new_conditions
+
+
+def _align_traits_model_demography(traits_model, demographic_model, debugger=None):
+    # Return a copy of ``traits_model`` in which every environment and
+    # fitness function has a single integer population id and explicit
+    # time intervals consistent with the demographic model.
+    traits_model = copy.deepcopy(traits_model)
+    if len(traits_model.environments) == 0 and len(traits_model.fitness_functions) == 0:
+        return traits_model
+    _resolve_population_ids(traits_model, demographic_model)
+    valid_intervals = _collect_valid_population_intervals(demographic_model, debugger)
+    new_env = []
+    for env in traits_model.environments:
+        new_env.extend(_standardize_condition(env, valid_intervals))
+    traits_model.environments = new_env
+
+    new_ff = []
+    for ff in traits_model.fitness_functions:
+        new_ff.extend(_standardize_condition(ff, valid_intervals))
+    traits_model.fitness_functions = new_ff
+    return traits_model
+
+
+# The next two functions are copied from msprime/core.py (GPL-3), so
+# that our tables render in the same style as msprime's
+# DemographyDebugger.
+
+
+def _text_table_row(data, alignments, widths):
+    num_lines = max(len(item) for item in data)
+    for item in data:
+        assert isinstance(item, list)
+        item.extend([""] * (num_lines - len(item)))
+        assert len(item) == num_lines
+    s = ""
+    for line in range(num_lines):
+        out_line = "│"
+        for value, align, width in zip(data, alignments, widths):
+            out_line += f"{value[line]:{align}{width - 1}}│"
+        out_line += "\n"
+        s += out_line
+    return s
+
+
+def _text_table(caption, column_titles, column_alignments, data):
+    N = len(column_titles)
+    assert len(column_alignments) == N
+    widths = np.array([len(title) for title in column_titles], dtype=int)
+    for row in data + [column_titles]:
+        assert N == len(row)
+        for j in range(N):
+            widths[j] = max(widths[j], max((len(line) for line in row[j]), default=0))
+    widths += 3
+
+    hline = "─" * (sum(widths) - 1)
+    out = f"{caption}\n"
+    out += f"┌{hline}┐\n"
+    out += f"{_text_table_row(column_titles, column_alignments, widths)}"
+    out += f"├{hline}┤\n"
+    for split_row in data:
+        out += f"{_text_table_row(split_row, column_alignments, widths)}"
+    out += f"└{hline}┘\n"
+    return out
+
+
+class TraitsDebugger:
+    """
+    Shows how a :class:`.TraitsModel` lines up with a demographic model,
+    in the style of ``msprime.DemographyDebugger``. One table is printed
+    per time interval within which both the demography and the set of
+    applicable environments and fitness functions are constant, so
+    epochs of the demographic model are split wherever an environment or
+    a fitness function starts or ends.
+
+    The environments and fitness functions are only shown on time intervals
+    for which the populations they affect are active.
+
+    :param demographic_model: A :class:`.DemographicModel`.
+    :param traits_model: A :class:`.TraitsModel`, or None for a plain
+        demography table.
+    """
+
+    def __init__(self, demographic_model, traits_model=None):
+        self.demographic_model = demographic_model
+        if traits_model is None:
+            traits_model = TraitsModel()
+        self._demography_debugger = demographic_model.model.debug()
+        self.traits_model = _align_traits_model_demography(
+            traits_model, demographic_model, self._demography_debugger
+        )
+        # After alignment, every condition has a single population and
+        # explicit time intervals.
+        for condition in self._conditions():
+            assert len(condition.population_list) == 1
+            assert condition.time_intervals is not None
+        self._make_epochs()
+
+    def _conditions(self):
+        return self.traits_model.environments + self.traits_model.fitness_functions
+
+    def _make_epochs(self):
+        dd = self._demography_debugger
+        breaks = {epoch.start_time for epoch in dd.epochs}
+        for condition in self._conditions():
+            for start, end in condition.time_intervals:
+                breaks.add(start)
+                if np.isfinite(end):
+                    breaks.add(end)
+        breaks = sorted(breaks)
+        sizes = dd.population_size_trajectory(breaks)
+        self._epochs = []
+        for i, start in enumerate(breaks):
+            end = breaks[i + 1] if i + 1 < len(breaks) else float("inf")
+            parent = next(e for e in dd.epochs if e.start_time <= start < e.end_time)
+            # Sizes at the parent's own boundaries come from the parent,
+            # so that instantaneous size changes display as in msprime.
+            start_sizes = {}
+            end_sizes = {}
+            for pop in parent.populations:
+                if start == parent.start_time:
+                    start_sizes[pop.id] = pop.start_size
+                else:
+                    start_sizes[pop.id] = sizes[i][pop.id]
+                if end == parent.end_time:
+                    end_sizes[pop.id] = pop.end_size
+                else:
+                    end_sizes[pop.id] = sizes[i + 1][pop.id]
+            self._epochs.append(
+                dict(
+                    start=start,
+                    end=end,
+                    parent=parent,
+                    start_sizes=start_sizes,
+                    end_sizes=end_sizes,
+                )
+            )
+
+    def _active_condition_ids(self, conditions, pop_id, start, end):
+        ids = []
+        for condition in conditions:
+            if pop_id not in condition.population_list:
+                continue
+            for a, b in condition.time_intervals:
+                if a <= start and end <= b:
+                    ids.append(condition.id)
+                    break
+        return ids
+
+    def _populations_text(self, epoch):
+        parent = epoch["parent"]
+        column_titles = [
+            [""],
+            ["start"],
+            ["end"],
+            ["growth_rate"],
+            ["environments"],
+            ["fitness_functions"],
+        ]
+        data = []
+        for pop in parent.populations:
+            if not pop.active:
+                continue
+            envs = self._active_condition_ids(
+                self.traits_model.environments, pop.id, epoch["start"], epoch["end"]
+            )
+            ffs = self._active_condition_ids(
+                self.traits_model.fitness_functions,
+                pop.id,
+                epoch["start"],
+                epoch["end"],
+            )
+            data.append(
+                [
+                    [pop.name],
+                    [f"{epoch['start_sizes'][pop.id]: .1f}"],
+                    [f"{epoch['end_sizes'][pop.id]: .1f}"],
+                    [f"{pop.growth_rate: .3g}"],
+                    envs if len(envs) > 0 else [""],
+                    ffs if len(ffs) > 0 else [""],
+                ]
+            )
+        caption = (
+            f"Populations (total={len(parent.populations)} "
+            f"active={parent.num_active_populations})"
+        )
+        return _text_table(caption, column_titles, ">>><^^", data)
+
+    def _burn_in_note(self):
+        oldest_time, oldest_id = _find_oldest_event(
+            self.traits_model, self._demography_debugger
+        )
+        if oldest_id == "":
+            return ""
+        oldest_event = max(e.start_time for e in self._demography_debugger.epochs)
+        return (
+            f"Burn-in ends {oldest_time:.3g} generations ago, set by "
+            f"'{oldest_id}' (the oldest demographic event is "
+            f"{oldest_event:.3g} generations ago).\n"
+        )
+
+    def print_history(self, output=None):
+        """
+        Prints the decorated demography table to the given file object,
+        or to stdout if none is given.
+        """
+        print(self, file=output, end="")
+
+    def __str__(self):
+        # The box-drawing glue below is copied from
+        # msprime.DemographyDebugger.__str__ (GPL-3).
+        def indent(table, header_char="╟", depth=4):
+            lines = table.splitlines()
+            s = header_char + (" " * depth) + lines[0] + "\n"
+            for line in lines[1:]:
+                s += "║" + (" " * depth) + line + "\n"
+            return s
+
+        def box(title):
+            N = len(title) + 2
+            top = "╠" + ("═" * N) + "╗"
+            bottom = "╠" + ("═" * N) + "╝"
+            return f"{top}\n║ {title} ║\n{bottom}\n"
+
+        out = "TraitsDebugger\n"
+        out += self._burn_in_note()
+        for i, epoch in enumerate(self._epochs):
+            parent = epoch["parent"]
+            if epoch["start"] > 0 and epoch["start"] == parent.start_time:
+                title = f"Events @ generation {epoch['start']:.3g}"
+                out += indent(
+                    self.demographic_model.model._events_text(parent.events, title)
+                )
+            title = (
+                f"Epoch[{i}]: [{epoch['start']:.3g}, {epoch['end']:.3g}) " "generations"
+            )
+            if np.isinf(epoch["end"]):
+                title += " (includes burn-in)"
+            out += box(title)
+            out += indent(self._populations_text(epoch))
+        return out
