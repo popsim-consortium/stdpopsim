@@ -1937,7 +1937,13 @@ class _SLiMEngine(stdpopsim.Engine):
 
         # Adding neutral mutations to simulation and recapitation periods
         breaks, dfe_labels = contig.dme_breakpoints()  # beware -1 labels
-        for i, dfe in enumerate(ts.metadata["stdpopsim"]["DFEs"]):
+        # In SLiM 6, simplification can remove mutations but leave their IDs
+        # in top-level metadata. Reserve these across all neutral overlays.
+        max_recorded_id = max(
+            (m["mutation_id"] for m in metadata.get("SLiM_mutation_list", [])),
+            default=-1,
+        )
+        for i, dfe in enumerate(metadata["stdpopsim"]["DFEs"]):
             assert len(dfe["proportions"]) == len(dfe["mutation_types"])
             for prop, mt in zip(dfe["proportions"], dfe["mutation_types"]):
                 if mt["is_neutral"]:
@@ -1945,7 +1951,7 @@ class _SLiMEngine(stdpopsim.Engine):
                     # Figuring out SLiM mutation id metadata
 
                     def _get_next_id(ts):
-                        max_id = -1
+                        max_id = max_recorded_id
                         for mut in ts.mutations():
                             for d in mut.derived_state.split(","):
                                 max_id = max(max_id, int(d))
