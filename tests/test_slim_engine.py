@@ -15,6 +15,7 @@ import logging
 import pytest
 import tskit
 import msprime
+import pyslim
 
 import stdpopsim
 import stdpopsim.cli
@@ -320,6 +321,33 @@ class TestAPI:
         assert tables1.nodes == tables2.nodes
         assert tables1.edges == tables2.edges
         assert tables1.mutations == tables2.mutations
+
+    def test_reserved_mutation_id(self):
+        # Simplification can remove a mutation while leaving its SLiM 6
+        # record in top-level metadata. Its ID must stay reserved.
+        engine = stdpopsim.get_engine("slim")
+        params = dict(
+            demographic_model=stdpopsim.PiecewiseConstantSize(100),
+            contig=stdpopsim.Contig.basic_contig(
+                length=100, mutation_rate=1e-3, recombination_rate=0
+            ),
+            samples={"pop_0": 2},
+            seed=42,
+        )
+        ts = engine.simulate(**params, slim_burn_in=0, _recap_and_rescale=False)
+        assert ts.num_mutations == 0
+        tables = ts.dump_tables()
+        metadata = tables.metadata
+        record = pyslim.default_slim_metadata("mutation_list_entry")
+        record["mutation_id"] = 5
+        metadata["SLiM_mutation_list"] = [record]
+        tables.metadata = metadata
+
+        ts = engine.recap_and_rescale(
+            tables.tree_sequence(), **params, keep_mutation_ids_as_alleles=True
+        )
+        ids = [int(i) for m in ts.mutations() for i in m.derived_state.split(",")]
+        assert min(ids) == 6
 
     def test_recap_start_time(self):
         # check that the correct time to start adding mutations from
